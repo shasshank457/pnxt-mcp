@@ -38,7 +38,14 @@ async def retry_delivery(
     confirmation_token: str | None = None,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """Validate order existence, then fail closed because shipment retry is unsupported."""
+    """Backward-compatible alias for resolve_ndr(REATTEMPT)."""
+    from tools.shipment_return_writes import resolve_ndr
+    return await resolve_ndr(
+        shipment_id=shipment_id, order_reference=order_reference, action="REATTEMPT",
+        remarks=reason, confirm=confirm, confirmation_token=confirmation_token,
+        idempotency_key=idempotency_key,
+    )
+    """Legacy implementation retained below for source compatibility."""
     optional_text(order_reference, "order_reference", required=True)
     optional_id(shipment_id, "shipment_id")
     optional_text(reason, "reason")

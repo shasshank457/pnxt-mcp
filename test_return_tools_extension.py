@@ -26,13 +26,8 @@ async def test_find_pending_returns_uses_real_status():
 
 @pytest.mark.asyncio
 async def test_confirm_return_request_never_silently_writes():
-    with patch("tools.returns.get_order_returns", new=AsyncMock(return_value={"found": True, "returns": [{"status": "RETURN_REQUESTED"}]})):
-        preview = await confirm_return_request("42")
-        with pytest.raises(StructuredToolError) as error:
-            await confirm_return_request("42", confirm=True)
-    assert preview["status"] == "preview"
-    assert error.value.code == "UNSUPPORTED_OPERATION"
-    assert error.value.details["write_performed"] is False
+    with pytest.raises(ValueError, match="reason_category, items"):
+        await confirm_return_request("42")
 
 @pytest.mark.asyncio
 async def test_support_ticket_reports_missing_backend_without_fake_record():

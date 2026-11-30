@@ -48,17 +48,12 @@ async def get_orders(**kwargs) -> dict[str, Any]:
 MAX_SHIPMENT_PAGE_SIZE = 100
 SHIPMENT_SCAN_MAX_PAGES = 10
 FULFILLMENT_QUEUE_STATUSES = {"PENDING", "CONFIRMED", "ON_HOLD", "PARTIALLY_FULFILLED"}
-_DEFAULT_FALLBACK_SECRET = "pointnxt-default-write-confirmation-secret-32b"
 _shipment_state_store = InMemoryWriteStateStore()
 
 
 def _get_shipment_token_manager() -> ConfirmationTokenManager:
-    from config import PNXT_CONFIRMATION_SECRET, PNXT_CONFIRMATION_TTL_SECONDS
-    secret = (
-        PNXT_CONFIRMATION_SECRET
-        if PNXT_CONFIRMATION_SECRET and len(PNXT_CONFIRMATION_SECRET.encode()) >= 32
-        else _DEFAULT_FALLBACK_SECRET
-    )
+    from config import PNXT_CONFIRMATION_TTL_SECONDS, confirmation_secret_for_runtime
+    secret = confirmation_secret_for_runtime()
     return ConfirmationTokenManager(secret, PNXT_CONFIRMATION_TTL_SECONDS)
 
 

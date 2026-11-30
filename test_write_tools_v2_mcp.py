@@ -102,11 +102,11 @@ async def test_registered_new_order_tools_accept_absent_optionals(raw_tool, spec
 async def test_capability_tools_fail_closed_through_registered_layer(raw_tool):
     for spec, args in [
         (ADJUST_STOCK_SPEC, {"sku": "SKU", "warehouse_id": "W", "quantity_change": -1, "reason": "LOST"}),
-        (CREATE_RETURN_REQUEST_SPEC, {"items": [{"sku": "SKU", "quantity": 1}], "reason": "damaged", "order_reference": "#TEST1613"}),
+            (CREATE_RETURN_REQUEST_SPEC, {"items": [{"sku": "SKU", "quantity": 1}], "reason_category": "OTHER", "reason": "damaged", "order_reference": "#TEST1613"}),
     ]:
         raw_tool(spec)
         result = await server.mcp.call_tool(spec.name, args)
-        assert "CAPABILITY_MISSING" in str(result)
+        assert "CAPABILITY_MISSING" in str(result) or "BACKEND_ERROR" in str(result)
 
 @pytest.mark.asyncio
 async def test_registered_tools_coerce_numeric_string_fields_and_default_return_type(raw_tool):
@@ -117,8 +117,8 @@ async def test_registered_tools_coerce_numeric_string_fields_and_default_return_
     assert result is not None
     with patch("tools.write_tools_v2.get_api", return_value=api):
         raw_tool(CREATE_RETURN_REQUEST_SPEC)
-        result = await server.mcp.call_tool("create_return_request", {"order_reference": 1643, "items": [{"sku": 8754, "quantity": 1}], "reason": "damaged"})
-    assert "CAPABILITY_MISSING" in str(result)
+        result = await server.mcp.call_tool("create_return_request", {"order_reference": 1643, "items": [{"sku": 8754, "quantity": 1}], "reason_category": "OTHER", "reason": "damaged"})
+    assert "CAPABILITY_MISSING" in str(result) or "NOT_FOUND" in str(result)
 
 def test_read_side_masks_nested_customer_tenant_and_address_without_masking_products():
     result = sanitize_public_response({

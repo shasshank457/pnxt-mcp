@@ -216,4 +216,50 @@ def _noop(*args): return None
 ADJUST_STOCK_SPEC=WriteToolSpec("adjust_stock","Adjust inventory only when the PointNXT stock-adjustment endpoint is confirmed.",{"type":"object","properties":{"sku":{"type":"string","coerce_numeric_string":True,"description":"Product SKU."},"warehouse_id":{"type":"string","description":"Warehouse UUID."},"quantity_change":{"type":"integer","description":"Non-zero stock delta from -10000 to 10000."},"reason":{"type":"string","description":"Adjustment reason."},"note":{"type":"string","description":"Optional adjustment note."}},"required":["sku","warehouse_id","quantity_change","reason"]},True,True,_missing(_MISSING_STOCK_ENDPOINT,"PointNXT stock read/adjustment endpoints are not confirmed."),_noop,_noop,_noop)
 CREATE_RETURN_REQUEST_SPEC=WriteToolSpec("create_return_request","Create a return only when the PointNXT return-create endpoint is confirmed.",{"type":"object","properties":{"items":{"type":"array","items":{"type":"object","properties":{"sku":{"type":"string"},"quantity":{"type":"integer"}},"required":["sku","quantity"]},"description":"SKU and positive quantity return items."},"reason":{"type":"string","description":"Return reason."},"return_type":{"type":"string","enum":["REFUND","EXCHANGE"],"default":"REFUND","description":"Return settlement type; defaults to REFUND."},**_identity_schema()},"required":["items","reason"]},True,True,_missing(_MISSING_RETURN_ENDPOINT,"PointNXT return creation endpoint is not confirmed."),_noop,_noop,_noop)
 
+_RETURN_TYPES = {"RETURN", "EXCHANGE", "REFUND_ONLY"}
+_REASON_CATEGORIES = {"DEFECTIVE", "WRONG_ITEM", "NOT_AS_DESCRIBED", "CHANGED_MIND", "DAMAGED_IN_TRANSIT", "OTHER"}
+
+async def _load_create_return_target(args, context):
+    return await _resolve(args)
+
+def _validate_create_return(args, order, context):
+    return_type = str(args.get("return_type") or "RETURN").upper()
+    if return_type not in _RETURN_TYPES: raise WriteError("VALIDATION_ERROR", "return_type must be RETURN, EXCHANGE, or REFUND_ONLY; RTO is not allowed.")
+    category = str(args.get("reason_category") or "").upper()
+    if category not in _REASON_CATEGORIES: raise WriteError("VALIDATION_ERROR", f"reason_category must be one of: {', '.join(sorted(_REASON_CATEGORIES))}.")
+    resolved = []
+    for index, requested in enumerate(args.get("items") or []):
+        sku, quantity = str(requested.get("sku") or "").strip(), requested.get("quantity")
+        if not isinstance(quantity, int) or quantity <= 0: raise WriteError("VALIDATION_ERROR", f"items[{index}].quantity must be greater than zero.")
+        candidates = [item for item in order.get("orderItems", []) if not item.get("isReturn") and (str(item.get("code") or "") == sku or str(item.get("channelSku") or "") == sku)]
+        if requested.get("order_item_id"): candidates = [item for item in candidates if str(item.get("id")) == str(requested["order_item_id"])]
+        if not candidates: raise WriteError("NOT_FOUND", f"SKU {sku!r} was not found on the order.")
+        if len(candidates) > 1: raise WriteError("AMBIGUOUS_ITEM", f"SKU {sku!r} appears on multiple order lines; provide order_item_id.")
+        item = candidates[0]; available = int(item.get("quantityShipped") or 0) - int(item.get("quantityReturned") or 0)
+        if quantity > available: raise WriteError("INVALID_QUANTITY", f"SKU {sku!r} has only {available} returnable units available.")
+        resolved.append({"sku":sku,"name":item.get("name"),"order_item_id":str(item["id"]),"requested_quantity":quantity,"available_quantity":available})
+    if not resolved: raise WriteError("VALIDATION_ERROR", "At least one return item is required.")
+    order["_resolved_return_items"] = resolved
+
+def _preview_create_return(args, order, context):
+    return {"summary":f"Create {str(args.get('return_type') or 'RETURN').upper()} for order {order.get('orderNo') or order.get('id')}","order_number":order.get("orderNo"),"resolved_items":order.get("_resolved_return_items",[]),"return_type":str(args.get("return_type") or "RETURN").upper(),"reason_category":str(args.get("reason_category") or "").upper(),"note":"no reverse pickup or refund is triggered automatically"}
+
+async def _execute_create_return(args, order, context):
+    payload = {"orderId":order["id"],"type":str(args.get("return_type") or "RETURN").upper(),"reasonCategory":str(args["reason_category"]).upper(),"items":[{"orderItemId":item["order_item_id"],"quantityRequested":item["requested_quantity"]} for item in order["_resolved_return_items"]]}
+    if args.get("reason") is not None: payload["reason"] = args["reason"]
+    body = _body(await get_api().async_post("/api/v1/commerce/returns", payload, retry=False))
+    return {"id":body.get("id"),"returnNo":body.get("returnNo"),"status":body.get("status"),"line_items":body.get("returnLineItems",[])}
+
+CREATE_RETURN_REQUEST_SPEC=WriteToolSpec(
+    "create_return_request",
+    "Preview and confirm a PointNXT return request. No reverse pickup or refund is triggered automatically; RTO is not supported.",
+    {"type":"object","properties":{
+        "items":{"type":"array","items":{"type":"object","properties":{"sku":{"type":"string","description":"SKU matched against code or channelSku."},"quantity":{"type":"integer","description":"Positive return quantity."},"order_item_id":{"type":"string","description":"Optional order item UUID for duplicate-SKU disambiguation."}},"required":["sku","quantity"]},"description":"Return lines."},
+        "reason_category":{"type":"string","enum":sorted(_REASON_CATEGORIES),"description":"Backend reason category."},
+        "reason":{"type":"string","description":"Optional return reason."},
+        "return_type":{"type":"string","enum":sorted(_RETURN_TYPES),"default":"RETURN","description":"RETURN, EXCHANGE, or REFUND_ONLY; RTO is not supported."},
+        **_identity_schema()},"required":["items","reason_category"]},
+    True, True, _load_create_return_target, _validate_create_return, _preview_create_return, _execute_create_return,
+)
+
 ALL_WRITE_TOOLS_V2=(CANCEL_ORDER_SPEC,BULK_CHANGE_ORDER_STATUS_SPEC,EDIT_ORDER_TAGS_SPEC,UPDATE_SHIPPING_ADDRESS_SPEC,ADJUST_STOCK_SPEC,CREATE_RETURN_REQUEST_SPEC)

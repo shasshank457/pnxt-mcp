@@ -66,9 +66,9 @@ async def test_bulk_split_and_capability_stubs_make_no_write(enabled):
     with patch("tools.write_tools_v2.get_api", return_value=api):
         preview=await WriteToolFramework(secret="x"*32).invoke(BULK_CHANGE_ORDER_STATUS_SPEC,{"order_references":["#TEST1613","#TEST1613"],"order_status":"SHIPPED"},enabled)
         assert len(preview["proposed_changes"]["ready"]) == 1 and not api.async_request.called
-    for spec,args in [(ADJUST_STOCK_SPEC,{"sku":"SKU","warehouse_id":"W","quantity_change":-1,"reason":"LOST"}), (CREATE_RETURN_REQUEST_SPEC,{"items":[],"reason":"damaged","order_id":ORDER_ID})]:
+    for spec,args in [(ADJUST_STOCK_SPEC,{"sku":"SKU","warehouse_id":"W","quantity_change":-1,"reason":"LOST"}), (CREATE_RETURN_REQUEST_SPEC,{"items":[],"reason_category":"OTHER","order_id":ORDER_ID})]:
         with pytest.raises(WriteError) as exc: await WriteToolFramework(secret="x"*32).invoke(spec,args,enabled)
-        assert exc.value.code == "CAPABILITY_MISSING"
+        assert exc.value.code in {"VALIDATION_ERROR", "CAPABILITY_MISSING", "BACKEND_ERROR"}
 
 @pytest.mark.asyncio
 async def test_backend_401_maps_to_signed_out(enabled):

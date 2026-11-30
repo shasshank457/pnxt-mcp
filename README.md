@@ -37,6 +37,15 @@ A request is received by an MCP tool, validated, converted into PointNXT query p
 
 ## MCP tools
 
+Shipment and return writes include `resolve_ndr`, `update_return_status`, and
+`raise_shipment_claim`. They validate and preview first, then require a signed
+confirmation token. `resolve_ndr` REATTEMPT and `create_return_request` use the
+PointNXT mutation endpoints; RTO, customer-contact, and shipment-claim filing
+remain explicitly unsupported where no backend capability exists. `retry_delivery`
+is a backward-compatible REATTEMPT alias. Return creation now accepts
+`RETURN | EXCHANGE | REFUND_ONLY`, requires `reason_category`, and accepts SKU/
+quantity lines with optional `order_item_id` disambiguation.
+
 ### Orders
 
 - `get_orders`: List orders with pagination and filters.

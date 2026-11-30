@@ -150,6 +150,11 @@ from tools.returns import (
 from tools.shipments import (
     assign_courier as execute_assign_courier,
 )
+from tools.shipment_return_writes import (
+    raise_shipment_claim as execute_raise_shipment_claim,
+    resolve_ndr as execute_resolve_ndr,
+    update_return_status as execute_update_return_status,
+)
 from tools.shipments import (
     find_delayed_shipments as search_delayed_shipments,
 )
@@ -194,6 +199,12 @@ READ_ONLY_LOCAL = ToolAnnotations(
 )
 WRITE_EXTERNAL = ToolAnnotations(
     readOnlyHint=False, destructiveHint=False, openWorldHint=False
+)
+WRITE_IDEMPOTENT = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, openWorldHint=False, idempotentHint=True
+)
+WRITE_DESTRUCTIVE_IDEMPOTENT = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=True, openWorldHint=False, idempotentHint=True
 )
 
 # Pydantic uses these annotations to describe every exposed argument in the MCP
@@ -664,7 +675,7 @@ async def find_untracked_shipments(
     return await search_untracked_shipments(warehouse_id, channel_id, ship_status, limit, page)
 
 
-@mcp.tool(annotations=WRITE_EXTERNAL)
+@mcp.tool(annotations=WRITE_IDEMPOTENT)
 async def assign_courier(
     order_id: Annotated[str | None, Field(description="Internal PointNXT order UUID.")] = None,
     order_reference: Annotated[str | None, Field(description="PointNXT order number, optionally prefixed with #.")] = None,
@@ -704,7 +715,7 @@ async def get_courier_rates(
     return await fetch_courier_rates(order_reference, shipment_id, origin_postal_code, destination_postal_code, weight)
 
 
-@mcp.tool(annotations=READ_ONLY_EXTERNAL)
+@mcp.tool(annotations=WRITE_IDEMPOTENT)
 async def retry_delivery(
     order_reference: Annotated[str, Field(description="PointNXT order number, optionally prefixed with #.")],
     shipment_id: Annotated[str | None, Field(description="Shipment UUID to retry.")] = None,
@@ -715,6 +726,53 @@ async def retry_delivery(
 ):
     """Validate a shipment retry candidate and require confirmation; currently reports the absent backend retry workflow."""
     return await execute_retry_delivery(order_reference, shipment_id, reason, confirm, confirmation_token, idempotency_key)
+
+
+@mcp.tool(annotations=WRITE_DESTRUCTIVE_IDEMPOTENT)
+async def resolve_ndr(
+    shipment_id: Annotated[str | None, Field(description="Shipment UUID.")] = None,
+    order_reference: Annotated[str | None, Field(description="Order number, optionally prefixed with #.")] = None,
+    action: Annotated[str, Field(description="REATTEMPT, RTO, or CONTACT_CUSTOMER.")] = "REATTEMPT",
+    reattempt_date: Annotated[str | None, Field(description="ISO date for a reattempt.")] = None,
+    updated_phone: Annotated[str | None, Field(description="Replacement customer phone for a reattempt.")] = None,
+    updated_address: Annotated[dict | None, Field(description="Replacement address for a reattempt.")] = None,
+    remarks: Annotated[str | None, Field(description="Operational remarks.")] = None,
+    confirm: Annotated[bool, Field(description="Commit the previously previewed NDR resolution.")] = False,
+    confirmation_token: Annotated[str | None, Field(description="Signed token returned by the NDR preview.")] = None,
+    idempotency_key: Annotated[str | None, Field(description="Stable key for safely retrying the commit.")] = None,
+):
+    """Validate and preview an NDR resolution, then commit only when explicitly confirmed."""
+    return await execute_resolve_ndr(shipment_id, order_reference, action, reattempt_date, updated_phone, updated_address, remarks, confirm, confirmation_token, idempotency_key)
+
+
+@mcp.tool(annotations=WRITE_DESTRUCTIVE_IDEMPOTENT)
+async def update_return_status(
+    return_id: Annotated[str, Field(description="Return or order-backed return identifier.")],
+    new_status: Annotated[str, Field(description="Target return lifecycle status.")],
+    reason: Annotated[str | None, Field(description="Reason for the return status update.")] = None,
+    notes: Annotated[str | None, Field(description="Additional return notes.")] = None,
+    items: Annotated[list[dict] | None, Field(description="Per-line receipt and quality-control fields.")] = None,
+    confirm: Annotated[bool, Field(description="Commit the previously previewed status change.")] = False,
+    confirmation_token: Annotated[str | None, Field(description="Signed token returned by the status preview.")] = None,
+    idempotency_key: Annotated[str | None, Field(description="Stable key for safely retrying the commit.")] = None,
+):
+    """Update a return through the real PointNXT lifecycle. Refunds and store credit are not implemented; EXCHANGE is not a backend status and no replacement order is created."""
+    return await execute_update_return_status(return_id, new_status, reason, notes, items, confirm, confirmation_token, idempotency_key)
+
+
+@mcp.tool(annotations=WRITE_DESTRUCTIVE_IDEMPOTENT)
+async def raise_shipment_claim(
+    shipment_id: Annotated[str, Field(description="Shipment UUID.")],
+    claim_type: Annotated[str, Field(description="LOST, DAMAGED, TAMPERED, or WRONG_ITEM.")],
+    claim_amount: Annotated[float, Field(description="Claim amount, not exceeding declared value.")],
+    description: Annotated[str, Field(description="Claim description.")],
+    evidence_urls: Annotated[list[str] | None, Field(description="Evidence URLs supporting the claim.")] = None,
+    confirm: Annotated[bool, Field(description="Commit the previously previewed claim.")] = False,
+    confirmation_token: Annotated[str | None, Field(description="Signed token returned by the claim preview.")] = None,
+    idempotency_key: Annotated[str | None, Field(description="Stable key for safely retrying the commit.")] = None,
+):
+    """Validate and preview a courier claim; commits report the absent shipment-claim endpoint."""
+    return await execute_raise_shipment_claim(shipment_id, claim_type, claim_amount, description, evidence_urls, confirm, confirmation_token, idempotency_key)
 
 
 @mcp.tool(annotations=READ_ONLY_EXTERNAL)
@@ -772,13 +830,15 @@ async def find_pending_returns(
 async def confirm_return_request(
     order_reference: Annotated[str, Field(description="Order number or channel order number; leading # is accepted.")],
     reason: Annotated[str | None, Field(description="Reason for the return request.")] = None,
+    reason_category: Annotated[str, Field(description="Backend reason category; defaults to OTHER for compatibility.")] = "OTHER",
+    items: Annotated[list[dict] | None, Field(description="Optional SKU/quantity lines; omitted means all returnable lines.")] = None,
     confirm: Annotated[bool, Field(description="Whether to commit the previously previewed return request.")] = False,
     confirmation_token: Annotated[str | None, Field(description="Signed token returned by the return-request preview.")] = None,
     idempotency_key: Annotated[str | None, Field(description="Stable key for safely retrying the same return-request operation.")] = None,
 ):
-    """Validate and preview a return request, requiring explicit confirmation; commit reports unsupported because PointNXT has no return-create endpoint."""
+    """Backward-compatible alias for create_return_request; creates RETURN requests through the PointNXT return endpoint."""
     return await execute_confirm_return_request(
-        order_reference, reason, confirm, confirmation_token, idempotency_key
+        order_reference, reason, reason_category, items, confirm, confirmation_token, idempotency_key
     )
 
 
@@ -895,6 +955,7 @@ def run_http(*, host: str = "127.0.0.1", port: int = 8000) -> None:
     import anyio
 
     validate_mcp_oauth_configuration()
+    validate_write_configuration()
     anyio.run(_run_http, host, port)
 
 

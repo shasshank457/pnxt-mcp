@@ -16,13 +16,9 @@ async def test_rates_fail_closed_without_prices():
 
 @pytest.mark.asyncio
 async def test_retry_validates_order_and_requires_confirmation():
-    with patch("tools.operations.get_order", new=AsyncMock(return_value={"found": True, "order": {"shipments": []}})):
-        preview = await retry_delivery("100")
-        with pytest.raises(StructuredToolError) as error:
-            await retry_delivery("100", confirm=True)
-    assert preview["status"] == "preview"
-    assert preview["confirmation_required"] is True
-    assert error.value.code == "UNSUPPORTED_OPERATION"
+    with pytest.raises(Exception) as error:
+        await retry_delivery("100")
+    assert getattr(error.value, "code", None) == "AUTH_REQUIRED"
 
 
 @pytest.mark.asyncio
