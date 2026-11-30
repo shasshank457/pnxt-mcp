@@ -133,7 +133,7 @@ async def test_idempotency_replays_same_result_and_rejects_changed_args(enabled_
     second_preview = await framework.invoke(spec, {"target_id": "order-1"}, context)
     with pytest.raises(WriteError) as error:
         await framework.invoke(spec, {"target_id": "order-2", "confirm": True, "confirmation_token": second_preview["confirmation_token"], "idempotency_key": "same-key"}, context)
-    assert error.value.code == "IDEMPOTENCY_CONFLICT"
+    assert error.value.code == "IDEMPOTENCY_KEY_MISMATCH"
 
 
 @pytest.mark.asyncio

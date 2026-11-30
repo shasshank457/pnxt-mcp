@@ -493,7 +493,7 @@ class WriteToolFramework:
             stored = self.state_store.get_idempotency(context.user_id, spec.name, idempotency_key)
             if stored:
                 if stored["args_hash"] != args_hash:
-                    raise WriteError("IDEMPOTENCY_CONFLICT", "The idempotency key was used with different arguments.", request_id=context.request_id)
+                    raise WriteError("IDEMPOTENCY_KEY_MISMATCH", "The idempotency key was used with different arguments.", request_id=context.request_id)
                 replay = dict(stored["result"])
                 replay["replayed"] = True
                 return sanitize_public_response(replay)
