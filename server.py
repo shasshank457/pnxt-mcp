@@ -760,7 +760,6 @@ async def update_return_status(
     return await execute_update_return_status(return_id, new_status, reason, notes, items, confirm, confirmation_token, idempotency_key)
 
 
-@mcp.tool(annotations=WRITE_DESTRUCTIVE_IDEMPOTENT)
 async def raise_shipment_claim(
     shipment_id: Annotated[str, Field(description="Shipment UUID.")],
     claim_type: Annotated[str, Field(description="LOST, DAMAGED, TAMPERED, or WRONG_ITEM.")],

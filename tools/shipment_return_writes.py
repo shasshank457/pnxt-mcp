@@ -70,7 +70,7 @@ async def _order(ref: str) -> dict[str, Any]:
     return items[0]
 
 async def _find_ndr(shipment_id: str) -> dict[str, Any]:
-    response = await get_api().async_request("GET", "/api/v1/operations/shipments/ndr", retry=False, timeout=20)
+    response = await get_api().async_request("GET", "/operations/shipments/ndr", retry=False, timeout=20)
     records = response.get("data", response) if isinstance(response, dict) else response
     if isinstance(records, dict):
         records = records.get("items", records.get("records", []))
@@ -121,7 +121,8 @@ async def _protocol(tool: str, args: dict[str, Any], target: dict[str, Any], pre
                 raise WriteError("UNSUPPORTED_OPERATION", "NDR reattempt is unsupported for this courier.", details={"backend_code":"shipment.error.ndrActionUnsupported"}) from error
             raise
         result = {"status":"committed", "action":tool, "supported":True, "courier_response":courier_response, "audit_id":str(uuid4())}
-    _logger.info("pointnxt_write_audit", extra={"tool":tool,"phase":"commit","user_id":user,"tenant_id":tenant,"target_id":target.get("id"),"outcome":"unsupported"})
+    _logger.info("pointnxt_write_audit", extra={"tool":tool,"phase":"commit","user_id":user,"tenant_id":tenant,"target_id":target.get("id"),"outcome":result.get("status")})
+    result = sanitize_public_response(result)
     if key: _store.put_idempotency(user, tool, key, args_hash, result, time.time()+86400)
     return result
 
@@ -179,7 +180,7 @@ async def resolve_ndr(shipment_id=None, order_reference=None, action=None, reatt
     if updated_address not in (None, _OMITTED) or updated_phone not in (None, _OMITTED): warnings.append("sent to the courier only; the order's saved address is not updated")
     preview = {"shipment_id":sid,"awb":record.get("awb") or record.get("awbNo") or record.get("awb_code"),"courier":courier,"attempts":record.get("attempts") or record.get("attemptNumber"),"ndr_status":ndr_status,"ndr_reason":record.get("reason"),"action":action,"courier_payload":payload,"warnings":warnings}
     async def execute():
-        result = await get_api().async_request("POST", f"/api/v1/operations/shipments/ndr/{sid}/reattempt", json=payload, retry=False)
+        result = await get_api().async_request("POST", f"/operations/shipments/ndr/{sid}/reattempt", json=payload, retry=False)
         return result
     return await _protocol("resolve_ndr", args, {"id":sid,"version":ndr_status}, preview, "an NDR reattempt endpoint", execute=execute)
 
@@ -189,7 +190,7 @@ async def update_return_status(return_id, new_status, reason=None, notes=None, i
     if status not in _RETURN_STATUSES:
         raise WriteError("VALIDATION_ERROR", f"Invalid new_status. Valid values: {', '.join(sorted(_RETURN_STATUSES))}.")
     api = get_api()
-    response = await api.async_request("GET", f"/api/v1/commerce/returns/{rid}", retry=False)
+    response = await api.async_request("GET", f"/commerce/returns/{rid}", retry=False)
     target = response.get("data", response) if isinstance(response, dict) else {}
     if not isinstance(target, dict) or not target.get("id"):
         raise WriteError("NOT_FOUND", f"Return {rid!r} was not found.")
@@ -218,7 +219,7 @@ async def update_return_status(return_id, new_status, reason=None, notes=None, i
     warnings = ["will restock all accepted quantities into inventory"] if status == "COMPLETED" else []
     warnings.extend(stock_impact)
     payload = {key:value for key,value in {"status":status,"reason":reason,"notes":notes,"items":backend_items}.items() if value is not None and value != []}
-    return await _protocol("update_return_status", args, target, {"return_id":rid,"current_status":current,"new_status":status,"items":items or [],"stock_impact":warnings,"warnings":warnings,"enum_note":"qualityCheckStatus, gradeOnReceipt, and conditionOnReceipt are accepted as strings because no backend schema enum was available in this repository."}, "a return update endpoint", execute=lambda: api.async_request("PUT", f"/api/v1/commerce/returns/{rid}", json=payload, retry=False))
+    return await _protocol("update_return_status", args, target, {"return_id":rid,"current_status":current,"new_status":status,"items":items or [],"stock_impact":warnings,"warnings":warnings,"enum_note":"qualityCheckStatus, gradeOnReceipt, and conditionOnReceipt are accepted as strings because no backend schema enum was available in this repository."}, "a return update endpoint", execute=lambda: api.async_request("PUT", f"/commerce/returns/{rid}", json=payload, retry=False))
 
 async def raise_shipment_claim(shipment_id, claim_type, claim_amount, description, evidence_urls=None, confirm=False, confirmation_token=None, idempotency_key=None):
     sid=_text(shipment_id,"shipment_id",True); typ=_text(claim_type,"claim_type",True).upper(); desc=_text(description,"description",True)

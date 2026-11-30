@@ -247,7 +247,7 @@ def _preview_create_return(args, order, context):
 async def _execute_create_return(args, order, context):
     payload = {"orderId":order["id"],"type":str(args.get("return_type") or "RETURN").upper(),"reasonCategory":str(args["reason_category"]).upper(),"items":[{"orderItemId":item["order_item_id"],"quantityRequested":item["requested_quantity"]} for item in order["_resolved_return_items"]]}
     if args.get("reason") is not None: payload["reason"] = args["reason"]
-    body = _body(await get_api().async_post("/api/v1/commerce/returns", payload, retry=False))
+    body = _body(await get_api().async_post("/commerce/returns", payload, retry=False))
     return {"id":body.get("id"),"returnNo":body.get("returnNo"),"status":body.get("status"),"line_items":body.get("returnLineItems",[])}
 
 CREATE_RETURN_REQUEST_SPEC=WriteToolSpec(

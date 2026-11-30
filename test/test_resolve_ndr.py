@@ -33,7 +33,7 @@ async def test_reattempt_happy_path_and_payload(session):
     assert api.async_request.await_args_list[-1].kwargs["json"] == {"address":"New", "address2":None, "phone":"999", "deferredDate":"2099-01-01", "comment":"retry"}
     assert preview["warnings"] == ["sent to the courier only; the order's saved address is not updated"]
     assert result["courier_response"] == {"provider":"accepted"}
-    assert api.async_request.await_args_list[-1].args[1] == "/api/v1/operations/shipments/ndr/ship-1/reattempt"
+    assert api.async_request.await_args_list[-1].args[1] == "/operations/shipments/ndr/ship-1/reattempt"
 
 
 @pytest.mark.asyncio
