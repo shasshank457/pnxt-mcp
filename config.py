@@ -1,11 +1,12 @@
 import os
+import secrets
 from urllib.parse import urlsplit
 
 from dotenv import load_dotenv
 
 # Load environment variables
 load_dotenv()
-
+POINTNXT_TURNSTILE_SITE_KEY = os.getenv("POINTNXT_TURNSTILE_SITE_KEY", "")
 POINTNXT_BASE_URL = os.getenv("POINTNXT_BASE_URL")
 DEV_MODE = os.getenv("DEV_MODE", "false").lower() == "true"
 POINTNXT_LOGIN_URL = os.getenv("POINTNXT_LOGIN_URL", "https://app.pointnxt.com/login")
@@ -66,12 +67,31 @@ PNXT_WRITE_TOOLS_ALLOWLIST = tuple(
     for name in os.getenv("PNXT_WRITE_TOOLS_ALLOWLIST", "").split(",")
     if name.strip()
 )
-PNXT_CONFIRMATION_SECRET = os.getenv("PNXT_CONFIRMATION_SECRET", "")
+PNXT_CONFIRMATION_SECRET = os.getenv("PNXT_CONFIRM_SECRET", os.getenv("PNXT_CONFIRMATION_SECRET", ""))
 PNXT_CONFIRMATION_TTL_SECONDS = int(os.getenv("PNXT_CONFIRMATION_TTL_SECONDS", "300"))
 PNXT_WRITE_TIMEOUT_SECONDS = int(os.getenv("PNXT_WRITE_TIMEOUT_SECONDS", "30"))
 PNXT_WRITE_FREE_TEXT_MAX_LENGTH = int(
     os.getenv("PNXT_WRITE_FREE_TEXT_MAX_LENGTH", "1000")
 )
+PNXT_RETURN_WINDOW_DAYS = int(os.getenv("PNXT_RETURN_WINDOW_DAYS", "30"))
+_RUNTIME_FALLBACK_SECRET: str | None = None
+
+
+def confirmation_secret_for_runtime() -> str:
+    """Return the signing secret, allowing only explicit dev/test fallback."""
+    if len(PNXT_CONFIRMATION_SECRET.encode()) >= 32:
+        return PNXT_CONFIRMATION_SECRET
+    runtime = os.getenv("PNXT_ENV", os.getenv("APP_ENV", os.getenv("ENVIRONMENT", ""))).strip().lower()
+    explicit_test = "pytest" in __import__("sys").modules and not runtime
+    if (DEV_MODE or runtime in {"dev", "development", "test", "testing"} or explicit_test) and not PNXT_CONFIRMATION_SECRET:
+        global _RUNTIME_FALLBACK_SECRET
+        if _RUNTIME_FALLBACK_SECRET is None:
+            _RUNTIME_FALLBACK_SECRET = secrets.token_urlsafe(48)
+        return _RUNTIME_FALLBACK_SECRET
+    raise RuntimeError(
+        "PNXT_CONFIRMATION_SECRET (or PNXT_CONFIRM_SECRET) must contain at least 32 bytes "
+        "outside explicit DEV_MODE/test environments."
+    )
 
 
 def validate_mcp_oauth_configuration() -> None:
@@ -101,11 +121,7 @@ def validate_write_configuration() -> None:
     """Fail closed when the optional write framework is enabled incorrectly."""
     if not PNXT_ENABLE_WRITE_TOOLS:
         return
-    if len(PNXT_CONFIRMATION_SECRET.encode()) < 32:
-        raise RuntimeError(
-            "PNXT_CONFIRMATION_SECRET must be configured with at least 32 bytes "
-            "when PNXT_ENABLE_WRITE_TOOLS=true"
-        )
+    confirmation_secret_for_runtime()
     if PNXT_CONFIRMATION_TTL_SECONDS <= 0:
         raise RuntimeError("PNXT_CONFIRMATION_TTL_SECONDS must be positive")
     if PNXT_WRITE_TIMEOUT_SECONDS <= 0:
