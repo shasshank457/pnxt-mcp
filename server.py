@@ -66,9 +66,6 @@ from tools.operations import (
     update_support_ticket as execute_update_support_ticket,
 )
 from tools.orders import (
-    confirm_order_status_change as execute_confirm_order_status_change,
-)
-from tools.orders import (
     find_stuck_orders as search_stuck_orders,
 )
 from tools.orders import (
@@ -138,9 +135,6 @@ from tools.returns import (
     search_returns as find_returns,
 )
 from tools.shipments import (
-    assign_courier as execute_assign_courier,
-)
-from tools.shipments import (
     find_delayed_shipments as search_delayed_shipments,
 )
 from tools.shipments import (
@@ -182,10 +176,6 @@ READ_ONLY_EXTERNAL = ToolAnnotations(
 READ_ONLY_LOCAL = ToolAnnotations(
     readOnlyHint=True, destructiveHint=False, openWorldHint=False
 )
-WRITE_EXTERNAL = ToolAnnotations(
-    readOnlyHint=False, destructiveHint=False, openWorldHint=False
-)
-
 # Pydantic uses these annotations to describe every exposed argument in the MCP
 # JSON schema.  The values remain strings at runtime so existing tool behavior is
 # unchanged, while status fields advertise the same options used by validation.
@@ -203,10 +193,6 @@ Name = Annotated[str | None, Field(description="Optional customer or product nam
 OrderStatus = Annotated[
     str | None,
     Field(description="PointNXT order status.", json_schema_extra={"enum": list(ORDER_STATUSES)}),
-]
-RequiredOrderStatus = Annotated[
-    str,
-    Field(description="Requested target PointNXT order status.", json_schema_extra={"enum": list(ORDER_STATUSES)}),
 ]
 ThresholdHours = Annotated[
     int,
@@ -231,9 +217,6 @@ ShipStatus = Annotated[
 Flag = Annotated[bool, Field(description="Whether to include the broader result set.")]
 ThresholdDays = Annotated[float, Field(description="Transit threshold in days beyond which a shipment is considered delayed; defaults to 7.0.")]
 OptionalThresholdHours = Annotated[float | None, Field(description="Explicit transit threshold in hours beyond which a shipment is considered delayed.")]
-CourierIdentifier = Annotated[str | None, Field(description="Carrier/courier unique code or identifier, e.g. BLUEDART, DELHIVERY.")]
-CourierName = Annotated[str | None, Field(description="Carrier/courier display name, e.g. Blue Dart, Delhivery.")]
-ServiceType = Annotated[str | None, Field(description="Optional shipping service speed or type, e.g. EXPRESS, STANDARD.")]
 AwbNumber = Annotated[str | None, Field(description="Air Waybill (AWB) or tracking number assigned to the shipment.")]
 
 # Global MCP server object
@@ -500,30 +483,6 @@ async def get_order_status_transitions(
     )
 
 
-@mcp.tool(annotations=WRITE_EXTERNAL)
-async def confirm_order_status_change(
-    new_status: RequiredOrderStatus,
-    order_id: Identifier = None,
-    order_reference: Reference = None,
-    reason: Text = None,
-    confirm: ConfirmFlag = False,
-    confirmation_token: Text = None,
-    idempotency_key: Text = None,
-):
-    """Update an order status after validating against backend permitted status transitions. Call with confirm=False (default) to preview proposed transition, validate permissions, and obtain a confirmation token. Call with confirm=True and confirmation_token to safely commit the status change with idempotency and concurrency protection."""
-    return sanitize_public_response(
-        await execute_confirm_order_status_change(
-            new_status=new_status,
-            order_id=order_id,
-            order_reference=order_reference,
-            reason=reason,
-            confirm=confirm,
-            confirmation_token=confirmation_token,
-            idempotency_key=idempotency_key,
-        )
-    )
-
-
 @mcp.tool(annotations=READ_ONLY_EXTERNAL)
 async def get_products(
     limit: Limit = 10,
@@ -676,34 +635,6 @@ async def find_untracked_shipments(
 ):
     """Identify shipments with missing or unusable tracking information. Distinguishes missing tracking AWB numbers, missing courier assignments, and absent tracking events where backend records support these distinctions, returning detailed categorizations and summaries."""
     return await search_untracked_shipments(warehouse_id, channel_id, ship_status, limit, page)
-
-
-@mcp.tool(annotations=WRITE_EXTERNAL)
-async def assign_courier(
-    order_id: Text = None,
-    order_reference: Text = None,
-    shipment_id: Identifier = None,
-    courier_id: CourierIdentifier = None,
-    courier_name: CourierName = None,
-    service_type: ServiceType = None,
-    reason: Text = None,
-    confirm: ConfirmFlag = False,
-    confirmation_token: Text = None,
-    idempotency_key: Text = None,
-):
-    """Assign an eligible courier to a shipment through the actual backend-supported workflow. Validates shipment state, enforces authentication, verifies courier eligibility, and runs a two-phase confirmation protocol with version concurrency and duplicate-assignment idempotency protection. If courier assignment is unsupported by the backend, reports the exact missing capability without simulating success."""
-    return await execute_assign_courier(
-        order_id=order_id,
-        order_reference=order_reference,
-        shipment_id=shipment_id,
-        courier_id=courier_id,
-        courier_name=courier_name,
-        service_type=service_type,
-        reason=reason,
-        confirm=confirm,
-        confirmation_token=confirmation_token,
-        idempotency_key=idempotency_key,
-    )
 
 
 @mcp.tool(annotations=READ_ONLY_EXTERNAL)
