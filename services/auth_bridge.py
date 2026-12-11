@@ -69,7 +69,7 @@ h1 {{ margin: 0 0 8px; color: #0f172a; font-size: 28px; line-height: 1.2; font-w
 .muted-link:hover {{ text-decoration: underline; }}
 input[type=email], input[type=password] {{ display: block; width: 100%; height: 48px; margin: 0; padding: 0 16px; border: 1px solid #e2e8f0; border-radius: 8px; color: #0f172a; background: #eef2fb; font: inherit; outline: none; }}
 input:focus {{ border-color: #7210b8; box-shadow: 0 0 0 3px rgba(114,16,184,.15); outline: none; }}
-.password-wrap {{ position: relative; }} .password-wrap input {{ padding-right: 48px; }}
+.password-wrap {{ position: relative; display: block; width: 100%; }} .password-wrap input {{ display: block; width: 100%; padding-right: 48px; }}
 .toggle-password {{ position: absolute; top: 50%; right: 12px; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; padding: 0; transform: translateY(-50%); border: 0; color: #64748b; background: transparent; cursor: pointer; }}
 .toggle-password svg {{ width: 20px; height: 20px; }}
 .submit {{ display: inline-flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 48px; margin-top: 32px; border: 0; border-radius: 8px; color: #fff; background: #7210b8; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; }}
