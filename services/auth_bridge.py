@@ -82,7 +82,7 @@ input:focus {{ border-color: #7210b8; box-shadow: 0 0 0 3px rgba(114,16,184,.15)
 <div class="brand" aria-label="PointNXT"><span class="brand-point">POINT</span><span class="brand-nxt">NXT</span></div>
 <section class="card" aria-labelledby="login-title">
 <h1 id="login-title">Welcome back</h1>
-<p class="subcopy">Sign in to connect PointNXT to Claude.</p>
+<p class="subcopy">Sign in to connect PointNXT.</p>
 {error_html}
 <form method="post" action="/auth/login">
 <input type="hidden" name="state" value="{escaped_state}">
