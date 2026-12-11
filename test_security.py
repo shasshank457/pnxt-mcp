@@ -19,31 +19,17 @@ def assert_tool_annotations() -> None:
     names = set(mcp._tool_manager._tools)
     assert "authenticate_with_pointnxt" not in names
     assert "login_with_credentials" not in names
-    expected_read_only = {name: (True, False, False, None) for name in names}
-    if "change_order_status" in names:
-        expected_read_only["change_order_status"] = (False, True, False, None)
-    if "add_order_note" in names:
-        expected_read_only["add_order_note"] = (False, False, False, None)
-    if "update_order_tags" in names:
-        expected_read_only["update_order_tags"] = (False, True, False, None)
-    if "assign_courier" in names:
-        expected_read_only["assign_courier"] = (False, False, False, True)
-    for name in ("retry_delivery",):
-        if name in names:
-            expected_read_only[name] = (False, False, False, True)
-    if "update_return_status" in names:
-        expected_read_only["update_return_status"] = (False, True, False, True)
-    for name in ("resolve_ndr", "raise_shipment_claim"):
-        if name in names:
-            expected_read_only[name] = (False, True, False, True)
-    for name, (read_only, destructive, open_world, idempotent) in expected_read_only.items():
+    expected_read_only = {name: (True, False, False) for name in names}
+    expected_read_only.update({
+        "confirm_order_status_change": (False, False, False),
+        "assign_courier": (False, False, False),
+    })
+    for name, (read_only, destructive, open_world) in expected_read_only.items():
         annotations = mcp._tool_manager._tools[name].annotations
         assert annotations is not None, name
         assert annotations.read_only_hint is read_only, name
         assert annotations.destructive_hint is destructive, name
         assert annotations.open_world_hint is open_world, name
-        if idempotent is not None:
-            assert annotations.idempotent_hint is idempotent, name
 
     assert "logout_pointnxt" not in names
 

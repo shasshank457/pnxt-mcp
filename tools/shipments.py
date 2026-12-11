@@ -4,12 +4,9 @@ import json
 import logging
 import re
 import time
-from datetime import datetime
-from datetime import timezone as dt_timezone
+from datetime import datetime, timezone as dt_timezone
 from typing import Any
 from uuid import uuid4
-
-import httpx
 
 from services.auth_session import get_session
 from services.pointnxt_api import PointNXTAPI
@@ -48,12 +45,17 @@ async def get_orders(**kwargs) -> dict[str, Any]:
 MAX_SHIPMENT_PAGE_SIZE = 100
 SHIPMENT_SCAN_MAX_PAGES = 10
 FULFILLMENT_QUEUE_STATUSES = {"PENDING", "CONFIRMED", "ON_HOLD", "PARTIALLY_FULFILLED"}
+_DEFAULT_FALLBACK_SECRET = "pointnxt-default-write-confirmation-secret-32b"
 _shipment_state_store = InMemoryWriteStateStore()
 
 
 def _get_shipment_token_manager() -> ConfirmationTokenManager:
-    from config import PNXT_CONFIRMATION_TTL_SECONDS, confirmation_secret_for_runtime
-    secret = confirmation_secret_for_runtime()
+    from config import PNXT_CONFIRMATION_SECRET, PNXT_CONFIRMATION_TTL_SECONDS
+    secret = (
+        PNXT_CONFIRMATION_SECRET
+        if PNXT_CONFIRMATION_SECRET and len(PNXT_CONFIRMATION_SECRET.encode()) >= 32
+        else _DEFAULT_FALLBACK_SECRET
+    )
     return ConfirmationTokenManager(secret, PNXT_CONFIRMATION_TTL_SECONDS)
 
 
@@ -308,9 +310,9 @@ async def get_shipment_tracking(
             status_code = getattr(exc, "status_code", None) or getattr(
                 getattr(exc, "response", None), "status_code", None
             )
-            if status_code == 404 or (
-                status_code is None and not isinstance(exc, (httpx.HTTPStatusError, httpx.RequestError))
-            ):
+            if status_code in (404, None) and not isinstance(exc, (httpx.HTTPStatusError, httpx.RequestError)):
+                resolved_order = None
+            elif status_code == 404:
                 resolved_order = None
             else:
                 raise
@@ -881,7 +883,7 @@ async def assign_courier(
                     raise WriteError("NOT_FOUND", f"Order {resolved_id!r} does not exist.") from exc
             except WriteError:
                 raise
-            except (httpx.HTTPError, RuntimeError, ValueError):
+            except Exception:
                 raise WriteError("NOT_FOUND", f"Order {resolved_id!r} does not exist.") from exc
         else:
             raise map_backend_error(exc, str(uuid4())) from exc

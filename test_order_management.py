@@ -5,12 +5,14 @@
 4. confirm_order_status_change
 """
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from mcp.server.mcpserver.exceptions import ToolError
 
-from services.auth_session import AuthSession
+from services.auth_session import AuthSession, invalidate_session, set_session
 from services.write_tools import WriteError
 from tools.orders import (
     confirm_order_status_change,
@@ -153,7 +155,7 @@ async def test_get_order_details_by_id_returns_complete_sanitized_order():
     assert order["orderItems"][0]["sku"] == "WH-100"
     # Ensure PII is masked
     assert order["customer"]["email"] == "a***@example.com"
-    assert order["customer"]["phone"] == "******3210"
+    assert order["customer"]["phone"] == "***10"
     # Ensure internal config and tenantId are removed
     assert "tenantId" not in order
     assert "config" not in order

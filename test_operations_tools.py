@@ -1,9 +1,14 @@
 from unittest.mock import AsyncMock, patch
 
 import pytest
-
 from services.tool_errors import StructuredToolError
-from tools.operations import get_courier_rates, retry_delivery, update_support_ticket
+
+from tools.operations import (
+    add_order_note,
+    get_courier_rates,
+    retry_delivery,
+    update_support_ticket,
+)
 
 
 @pytest.mark.asyncio
@@ -16,9 +21,20 @@ async def test_rates_fail_closed_without_prices():
 
 @pytest.mark.asyncio
 async def test_retry_validates_order_and_requires_confirmation():
-    with pytest.raises(Exception) as error:
-        await retry_delivery("100")
-    assert getattr(error.value, "code", None) == "AUTH_REQUIRED"
+    with patch("tools.operations.get_order", new=AsyncMock(return_value={"found": True, "order": {"shipments": []}})):
+        preview = await retry_delivery("100")
+        with pytest.raises(StructuredToolError) as error:
+            await retry_delivery("100", confirm=True)
+    assert preview["status"] == "preview"
+    assert preview["confirmation_required"] is True
+    assert error.value.code == "UNSUPPORTED_OPERATION"
+
+
+@pytest.mark.asyncio
+async def test_note_missing_order_is_rejected():
+    with patch("tools.operations.get_order", new=AsyncMock(return_value={"found": False})):
+        with pytest.raises(ValueError, match="Order was not found"):
+            await add_order_note("missing", "check shipment")
 
 
 @pytest.mark.asyncio
@@ -30,3 +46,7 @@ async def test_ticket_update_requires_a_field_and_fails_closed():
     assert error.value.code == "UNSUPPORTED_OPERATION"
 
 
+@pytest.mark.asyncio
+async def test_customer_note_requires_supported_visibility():
+    with pytest.raises(ValueError, match="visibility"):
+        await add_order_note("100", "hello", visibility="public")

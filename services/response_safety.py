@@ -16,10 +16,6 @@ _REMOVED_KEYS = frozenset(
         "address_1",
         "address_2",
         "shippingaddresssnapshot",
-        "addressline1",
-        "addressline2",
-        "landmark",
-        "gstin",
     }
 )
 _HTML_TAG = re.compile(r"<[^>]*>")
@@ -36,11 +32,7 @@ def _mask_phone(value: str) -> str:
     digits = "".join(character for character in value if character.isdigit())
     if len(digits) < 3:
         return "***"
-    return f"******{digits[-4:]}"
-
-
-def _mask_name(value: str) -> str:
-    return f"{value[:1]}***" if value else "***"
+    return f"***{digits[-2:]}"
 
 
 def sanitize_public_response(value: Any, key: str = "") -> Any:
@@ -52,14 +44,8 @@ def sanitize_public_response(value: Any, key: str = "") -> Any:
             child_key = str(name).casefold()
             if child_key in _REMOVED_KEYS:
                 continue
-            if child_key in {"email", "customeremail", "username"} and isinstance(child, str) and "@" in child:
+            if child_key in {"email", "customeremail"} and isinstance(child, str):
                 result[name] = _mask_email(child)
-            elif child_key in {"id", "domain"} and normalized_key == "tenant":
-                result[name] = "***"
-            elif child_key in {"firstname", "lastname"} and isinstance(child, str):
-                result[name] = _mask_name(child)
-            elif child_key == "name" and normalized_key in {"shippingaddress", "billingaddress", "customer", "address"} and isinstance(child, str):
-                result[name] = _mask_name(child)
             elif child_key in {
                 "phone",
                 "customerphone",

@@ -19,7 +19,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from inspect import Parameter, Signature
-from typing import Annotated, Any, Literal, Protocol
+from typing import Annotated, Any, Protocol
 from uuid import uuid4
 
 import httpx
@@ -36,11 +36,8 @@ from config import (
     validate_write_configuration,
 )
 from services.auth_session import get_session
-from services.response_safety import sanitize_public_response
 
 logger = logging.getLogger(__name__)
-
-_OMITTED = "__PNXT_OMITTED__"
 
 _CONTROL_CHARACTERS = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _FREE_TEXT_NAMES = frozenset({"note", "reason", "comment", "description", "message"})
@@ -114,7 +111,6 @@ class WriteToolSpec:
     validate: ValidateWrite
     build_preview: BuildPreview
     execute: ExecuteWrite
-    load_target_on_commit: bool = True
 
 
 class WriteStateStore(Protocol):
@@ -236,8 +232,6 @@ def _target_version(target: Any) -> str | None:
     if not isinstance(target, dict):
         return None
     value = target.get("version") or target.get("updatedAt") or target.get("updated_at")
-    if target.get("tag_fingerprint"):
-        value = f"{value}|tags:{target['tag_fingerprint']}"
     return str(value) if value is not None else None
 
 
@@ -260,11 +254,6 @@ def _redact(value: Any, key: str = "") -> Any:
     return value
 
 
-def _safe_request_params(request: Any) -> dict[str, Any]:
-    params = getattr(getattr(request, "url", None), "params", None)
-    return _redact(dict(params)) if params is not None else {}
-
-
 def _sanitize_arguments(args: dict[str, Any], schema: dict[str, Any]) -> dict[str, Any]:
     properties = schema.get("properties", {})
     required = schema.get("required", [])
@@ -272,15 +261,8 @@ def _sanitize_arguments(args: dict[str, Any], schema: dict[str, Any]) -> dict[st
     if missing:
         raise WriteError("VALIDATION_ERROR", f"Missing required field(s): {', '.join(missing)}")
     sanitized = dict(args)
-    for name, definition in properties.items():
-        if name not in sanitized and "default" in definition:
-            sanitized[name] = definition["default"]
     for name, value in list(sanitized.items()):
         definition = properties.get(name, {})
-        # Optional omitted/null values are intentionally not type-checked.
-        # Business validators decide whether null has a domain-specific meaning.
-        if value is None:
-            continue
         expected_type = definition.get("type")
         type_matches = {
             "string": isinstance(value, str),
@@ -290,26 +272,7 @@ def _sanitize_arguments(args: dict[str, Any], schema: dict[str, Any]) -> dict[st
             "object": isinstance(value, dict),
             "array": isinstance(value, list),
         }
-        if isinstance(expected_type, list):
-            type_valid = any(type_matches.get(type_name, False) for type_name in expected_type)
-        else:
-            type_valid = type_matches.get(expected_type, True)
-        if expected_type == "string" and isinstance(value, int) and name in {"sku", "pincode", "phone", "order_reference"}:
-            sanitized[name] = str(value)
-            value = sanitized[name]
-            type_valid = True
-        if expected_type == "array" and isinstance(value, list) and name == "order_references":
-            sanitized[name] = [str(item) if isinstance(item, int) else item for item in value]
-            value = sanitized[name]
-            type_valid = True
-        if expected_type == "array" and isinstance(value, list) and name == "items":
-            sanitized[name] = [
-                {key: str(item_value) if key == "sku" and isinstance(item_value, int) else item_value for key, item_value in item.items()}
-                if isinstance(item, dict) else item
-                for item in value
-            ]
-            value = sanitized[name]
-        if expected_type and not type_valid:
+        if expected_type in type_matches and not type_matches[expected_type]:
             raise WriteError("VALIDATION_ERROR", f"{name} must be a {expected_type}")
         enum = definition.get("enum")
         if enum and value not in enum:
@@ -338,43 +301,15 @@ def _backend_status(error: BaseException) -> int | None:
 def map_backend_error(error: BaseException, request_id: str) -> WriteError:
     status = _backend_status(error)
     code_by_status = {
-        400: "VALIDATION_FAILED",
-        401: "SIGNED_OUT",
-        403: "FORBIDDEN",
+        400: "VALIDATION_ERROR",
+        401: "AUTH_REQUIRED",
+        403: "NOT_PERMITTED",
         404: "NOT_FOUND",
         409: "CONFLICT",
-        422: "VALIDATION_FAILED",
+        422: "BUSINESS_RULE_VIOLATION",
     }
     if status in code_by_status:
-        message = "PointNXT rejected the write request."
-        if status == 401:
-            message = "Your PointNXT session has expired. Reconnect pnxt-mcp in Claude and try again."
-        response = getattr(error, "response", None)
-        request = getattr(error, "request", None)
-        response_text = getattr(response, "text", "") if response is not None else ""
-        if status == 404 and isinstance(response_text, str) and "Cannot GET" in response_text or status == 404 and isinstance(response_text, str) and "Cannot POST" in response_text:
-            method = getattr(request, "method", "GET")
-            path = getattr(getattr(request, "url", None), "path", "[unknown]")
-            message = f"Backend endpoint not found: {method} {path}"
-        try:
-            payload = response.json() if response is not None else {}
-            body_message = payload.get("message") or payload.get("error") if isinstance(payload, dict) else None
-            message = body_message or (response.text if response is not None else message) or message
-        except Exception:
-            payload = {}
-            message = getattr(response, "text", "") or message
-        if response is not None and request is not None and status in {400, 404, 422}:
-            url = str(getattr(request, "url", "[unknown]"))
-            path = url.split("://", 1)[-1]
-            path = path[path.find("/"):] if "/" in path else path
-            message = f"{message} ({request.method} {path})"
-        if response is not None:
-            logger.warning(
-                "PointNXT write request failed url=%s status=%s body=%s params=%s",
-                getattr(request, "url", "[unknown]"), status, _redact(payload or getattr(response, "text", "")),
-                _safe_request_params(request),
-            )
-        return WriteError(code_by_status[status], message, request_id=request_id)
+        return WriteError(code_by_status[status], "PointNXT rejected the write request.", request_id=request_id)
     if status is not None and status >= 500:
         return WriteError("BACKEND_ERROR", "PointNXT is temporarily unavailable.", retryable=True, request_id=request_id)
     if isinstance(error, (TimeoutError, httpx.TimeoutException)):
@@ -450,28 +385,15 @@ class WriteToolFramework:
         confirm = args.get("confirm", False)
         if not isinstance(confirm, bool):
             raise WriteError("VALIDATION_ERROR", "confirm must be a boolean.", request_id=context.request_id)
-        if confirm and not spec.load_target_on_commit:
-            target = {"id": args.get("order_id")}
-        else:
-            try:
-                target = await _maybe_await(spec.load_target(args, context))
-            except WriteError:
-                raise
-            except Exception as error:
-                raise map_backend_error(error, context.request_id) from error
-        try:
-            await _maybe_await(spec.validate(args, target, context))
-        except WriteError:
-            raise
-        except Exception as error:
-            raise map_backend_error(error, context.request_id) from error
+        target = await _maybe_await(spec.load_target(args, context))
+        await _maybe_await(spec.validate(args, target, context))
         args_hash = _args_hash(args)
 
         if not confirm:
             preview = await _maybe_await(spec.build_preview(args, target, context))
             token, token_payload = self.tokens.issue(spec, args, target, context)
             self._audit(context, spec, "preview", target, args, None, time.perf_counter())
-            return sanitize_public_response({
+            return {
                 "status": "preview",
                 "action": spec.name,
                 "target": _target_summary(spec, target),
@@ -482,7 +404,7 @@ class WriteToolFramework:
                 "summary": preview.get("summary", f"Preview {spec.name}") if isinstance(preview, dict) else f"Preview {spec.name}",
                 "confirmation_token": token,
                 "expires_at": datetime.fromtimestamp(token_payload["expires_at"], timezone.utc).isoformat(),
-            })
+            }
 
         token = args.get("confirmation_token")
         if not isinstance(token, str) or not token:
@@ -494,19 +416,15 @@ class WriteToolFramework:
             if stored:
                 if stored["args_hash"] != args_hash:
                     raise WriteError("IDEMPOTENCY_CONFLICT", "The idempotency key was used with different arguments.", request_id=context.request_id)
-                replay = dict(stored["result"])
-                replay["replayed"] = True
-                return sanitize_public_response(replay)
+                return stored["result"]
 
         token_payload = self.tokens.verify(token)
         if token_payload.get("tool") != spec.name or token_payload.get("user_id") != context.user_id or token_payload.get("tenant_id") != context.tenant_id:
             raise WriteError("TOKEN_INVALID", "The confirmation token does not belong to this write request.", request_id=context.request_id)
         if token_payload.get("args_hash") != args_hash:
             raise WriteError("ARGS_CHANGED", "Arguments changed since preview; request a new preview.", request_id=context.request_id)
-        if confirm and not spec.load_target_on_commit:
-            target["version"] = token_payload.get("target_version")
         if token_payload.get("target_id") != _target_id(target) or token_payload.get("target_version") != _target_version(target):
-            raise WriteError("STALE_PREVIEW", "The record changed since preview; request a new preview.", request_id=context.request_id)
+            raise WriteError("RECORD_CHANGED", "The target changed since preview; request a new preview.", request_id=context.request_id)
         if not self.state_store.consume_nonce(token_payload["nonce"], token_payload["expires_at"]):
             raise WriteError("TOKEN_USED", "The confirmation token has already been used.", request_id=context.request_id)
 
@@ -521,7 +439,7 @@ class WriteToolFramework:
             raise mapped from error
 
         audit_id = str(uuid4())
-        committed = {"status": "committed", "result": sanitize_public_response(result), "audit_id": audit_id}
+        committed = {"status": "committed", "result": result, "audit_id": audit_id}
         key = idempotency_key or token_payload["nonce"]
         self.state_store.put_idempotency(
             context.user_id,
@@ -577,9 +495,9 @@ def register_write_tool(mcp: Any, spec: WriteToolSpec, framework: WriteToolFrame
 
     async def handler(**kwargs: Any) -> dict[str, Any]:
         try:
-            return await framework.invoke(spec, {key: value for key, value in kwargs.items() if value != _OMITTED}, _handler_context())
+            return await framework.invoke(spec, kwargs, _handler_context())
         except WriteError as error:
-            return sanitize_public_response(error.as_dict())
+            return error.as_dict()
 
     handler.__name__ = spec.name
     handler.__doc__ = spec.description
@@ -593,36 +511,10 @@ def register_write_tool(mcp: Any, spec: WriteToolSpec, framework: WriteToolFrame
     })
     parameters = []
     required = set(spec.input_schema.get("required", []))
-    def annotation_for(definition: dict[str, Any], required: bool) -> Any:
-        kind = definition.get("type")
-        if kind == "string":
-            annotation = str | int if definition.get("coerce_numeric_string") else str
-            enum = definition.get("enum")
-            if enum:
-                annotation = Literal[tuple(enum)]
-        elif kind == "integer":
-            annotation = int
-        elif kind == "number":
-            annotation = float
-        elif kind == "boolean":
-            annotation = bool
-        elif kind == "array":
-            item_kind = (definition.get("items") or {}).get("type")
-            annotation = list[str | int] if definition.get("coerce_numeric_items") else (list[str] if item_kind == "string" else list[Any])
-        elif kind == "object":
-            annotation = dict[str, Any]
-        else:
-            annotation = Any
-        return annotation if required else annotation | None
-
     for name, definition in properties.items():
         description = definition.get("description", f"Write-tool parameter {name}.")
-        schema_extra = {key: value for key, value in definition.items() if key not in {"type", "description", "default"}}
-        field_kwargs = {"description": description}
-        if schema_extra:
-            field_kwargs["json_schema_extra"] = schema_extra
-        annotation = Annotated[annotation_for(definition, name in required), Field(**field_kwargs)]
-        default = Parameter.empty if name in required else definition.get("default", _OMITTED)
+        annotation = Annotated[Any, Field(description=description)]
+        default = Parameter.empty if name in required else definition.get("default", None)
         parameters.append(
             Parameter(name, Parameter.KEYWORD_ONLY, annotation=annotation, default=default)
         )

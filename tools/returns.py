@@ -2,9 +2,9 @@
 
 from typing import Any
 
-from services.tool_errors import unsupported_operation
 from services.validation import optional_id, optional_text, page_limit
-from tools.orders import get_orders, get_order_by_id
+from services.tool_errors import unsupported_operation
+from tools.orders import get_orders
 from tools.status_options import RETURN_STATUSES
 
 
@@ -216,31 +216,36 @@ async def find_pending_returns(
 async def confirm_return_request(
     order_reference: str,
     reason: str | None = None,
-    reason_category: str | None = None,
-    items: list[dict[str, Any]] | None = None,
     confirm: bool = False,
     confirmation_token: str | None = None,
     idempotency_key: str | None = None,
 ) -> dict[str, Any]:
-    """Backward-compatible alias for create_return_request."""
-    from services.write_tools import WriteContext, WriteToolFramework
-    from tools.write_tools_v2 import CREATE_RETURN_REQUEST_SPEC
-    from services.auth_session import get_session
-    if not reason_category or items is None:
-        missing = []
-        if not reason_category: missing.append("reason_category")
-        if items is None: missing.append("items")
-        raise ValueError(f"Missing required fields for create_return_request: {', '.join(missing)}")
-    session = get_session()
-    if not session or not session.is_authenticated():
-        raise ValueError("Authentication is required to create a return request.")
-    order = await get_order_by_id(str(order_reference).strip().lstrip("#"))
-    raw = order.get("data", order) if isinstance(order, dict) else {}
-    if not raw.get("id"):
-        raise ValueError("Order was not found")
-    context = WriteContext.from_current_session()
-    framework = WriteToolFramework()
-    return await framework.invoke(CREATE_RETURN_REQUEST_SPEC, {"order_id": raw["id"], "items": items, "reason_category": reason_category, "reason": reason, "confirm": confirm, "confirmation_token": confirmation_token, "idempotency_key": idempotency_key}, context)
+    """Validate an order return candidate, then fail closed without a write endpoint."""
+    optional_text(order_reference, "order_reference", required=True)
+    optional_text(reason, "reason")
+    if confirmation_token is not None or idempotency_key is not None:
+        optional_text(confirmation_token, "confirmation_token")
+        optional_text(idempotency_key, "idempotency_key")
+    details = await get_order_returns(order_reference)
+    if not details["found"]:
+        raise ValueError("Order is not currently represented in a backend return status")
+    result = {
+        "status": "preview",
+        "action": "confirm_return_request",
+        "order_reference": order_reference.strip().lstrip("#"),
+        "current_return_records": details["returns"],
+        "reason": reason,
+        "confirmation_required": True,
+        "backend_capability": False,
+        "message": "Preview only. Explicit confirmation is required, but PointNXT currently has no endpoint to create a return request.",
+    }
+    if confirm:
+        raise unsupported_operation(
+            "a return-request create/confirm endpoint",
+            action="confirm_return_request",
+            details={"order_reference": result["order_reference"], "confirmation_required": True},
+        )
+    return {key: value for key, value in result.items() if value is not None}
 
 
 async def create_support_ticket(
